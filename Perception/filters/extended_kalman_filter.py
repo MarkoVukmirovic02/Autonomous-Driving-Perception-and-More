@@ -150,7 +150,8 @@ class ExtendedKalmanFilter(NonlinearFilterBase):
         mean = wrap(vector(self.f(current.x.copy(), dt), self.n, 'f(x)'), self.state_angle_indices)
         try:
             with np.errstate(over='raise', invalid='raise'):
-                P = covariance(A @ current.P @ A.T+Q, self.n, 'predicted P')
+                P_raw = A @ current.P @ A.T + Q
+                P = covariance((P_raw + P_raw.T) * 0.5, self.n, "predicted P")
         except FloatingPointError as error:
             raise FloatingPointError('EKF prediction exceeds numerical range') from error
         candidate = validate_gaussian_state(mean, P, self.n, self.state_angle_indices)
@@ -200,8 +201,8 @@ class ExtendedKalmanFilter(NonlinearFilterBase):
             with np.errstate(over='raise', invalid='raise'):
                 mean = wrap(current.x+K @ diagnostics.residual, self.state_angle_indices)
                 A = np.eye(self.n)-K @ prediction.jacobian
-                P = covariance(A @ current.P @ A.T+K @ prediction.noise @ K.T,
-                               self.n, 'posterior P')
+                P_raw = A @ current.P @ A.T + K @ prediction.noise @ K.T
+                P = covariance((P_raw + P_raw.T) * 0.5, self.n, "posterior P")
         except FloatingPointError as error:
             raise FloatingPointError('EKF update exceeds numerical range') from error
         candidate = validate_gaussian_state(mean, P, self.n, self.state_angle_indices)
