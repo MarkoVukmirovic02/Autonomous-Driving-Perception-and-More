@@ -62,20 +62,88 @@ class PositionMeasurementModel(LinearMeasurementModel):
         return self._R.copy()
 
 
-def build_imm():
-    # Common initial belief:
-    # [px, py, vx, vy, ax, ay]
-    #
-    # An illustrative moving-object prior, not an initialization
-    # procedure for an arbitrary detection.
-    common_mean = np.array([0., 0., 8., 0., 0., 0.])
-    common_covariance = np.diag([
-        0.7**2, 0.7**2,
-        1.0**2, 1.0**2,
-        1.0**2, 1.0**2,
-    ])
+def build_imm(
+    *,
+    common_mean=None,
+    common_covariance=None,
+    measurement_covariance=None,
+):
+    """Build independent IMM modes from a supplied common-state belief.
 
-    R = np.diag([0.7**2, 0.7**2])
+    Common state ordering:
+        [px, py, vx, vy, ax, ay]
+
+    Calling without arguments retains the original experiment setup.
+    Supplied beliefs must already incorporate their initialization evidence.
+    """
+    if (common_mean is None) != (common_covariance is None):
+        raise ValueError(
+            "Supply common_mean and common_covariance together"
+        )
+
+    if common_mean is None:
+        common_mean = np.array([0., 0., 8., 0., 0., 0.])
+        common_covariance = np.diag([
+            0.7**2, 0.7**2,
+            1.0**2, 1.0**2,
+            1.0**2, 1.0**2,
+        ])
+
+    common_mean = np.array(common_mean, dtype=float, copy=True)
+    common_covariance = np.array(
+        common_covariance, dtype=float, copy=True
+    )
+
+    if common_mean.shape != (6,):
+        raise ValueError("common_mean must have shape (6,)")
+    if not np.all(np.isfinite(common_mean)):
+        raise ValueError("common_mean must be finite")
+
+    def checked_covariance(value, dimension, name, *, positive_definite):
+        covariance = np.array(value, dtype=float, copy=True)
+
+        if covariance.shape != (dimension, dimension):
+            raise ValueError(
+                f"{name} must have shape ({dimension}, {dimension})"
+            )
+        if not np.all(np.isfinite(covariance)):
+            raise ValueError(f"{name} must be finite")
+        if not np.allclose(
+            covariance, covariance.T, rtol=0, atol=1e-10
+        ):
+            raise ValueError(f"{name} must be symmetric")
+
+        covariance = 0.5 * (covariance + covariance.T)
+
+        if positive_definite:
+            try:
+                np.linalg.cholesky(covariance)
+            except np.linalg.LinAlgError as error:
+                raise ValueError(
+                    f"{name} must be positive definite"
+                ) from error
+        elif np.linalg.eigvalsh(covariance).min() < 0.0:
+            raise ValueError(f"{name} must be positive semidefinite")
+
+        return covariance
+
+    common_covariance = checked_covariance(
+        common_covariance,
+        6,
+        "common_covariance",
+        positive_definite=False,
+    )
+
+    R = checked_covariance(
+        (
+            np.diag([0.7**2, 0.7**2])
+            if measurement_covariance is None
+            else measurement_covariance
+        ),
+        2,
+        "measurement_covariance",
+        positive_definite=True,
+    )
 
     # Reverse conversion currently rejects speeds below this threshold.
     minimum_speed = 0.5  # m/s
